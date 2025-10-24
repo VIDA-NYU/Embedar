@@ -1,4 +1,5 @@
 
+import os
 import torch
 import torch.nn as nn
 import numpy as np
@@ -14,11 +15,6 @@ from slowfast.datasets.utils import pack_pathway_output
 
 import avion.models.model_clip as model_clip
 from avion.models.utils import inflate_positional_embeds
-
-from ultralytics import YOLO
-
-import clip
-from PIL import Image
 
 ## https://github.com/facebookresearch/omnivore/blob/main/inference_tutorial.ipynb
 class Omnivore(nn.Module):
@@ -61,9 +57,12 @@ def args_hook():
 
 slowfast_projection = None
 
+## https://github.com/tridivb/slowfast_feature_extractor/blob/master/models/head_helper.py#L9
+## https://github.com/Mezosky/Feature-Extractor-SlowFast/blob/main/models/head_helper.py
 def sf_hook(module, input, output):
   global slowfast_projection
-  slowfast_projection = output.cpu().detach().reshape(output.shape[0], -1).squeeze().numpy() 
+  # slowfast_projection = output.cpu().detach().reshape(output.shape[0], -1).squeeze().numpy()
+  slowfast_projection = input[0].cpu().detach().mean((3, 2)).squeeze().numpy()
 
 ## https://github.com/facebookresearch/SlowFast/
 ## https://github.com/epic-kitchens/epic-kitchens-slowfast/blob/master/slowfast/datasets/epickitchens.py
@@ -74,9 +73,9 @@ class SlowFast(nn.Module):
     # model
     self._device = nn.Parameter(torch.empty(0))
 
-    self.cfg = load_config(args_hook(), "SlowFast/configs/Kinetics/SLOWFAST_8x8_R50.yaml")
+    self.cfg = load_config(args_hook(), os.path.join(os.path.dirname(__file__), "SlowFast/configs/Kinetics/SLOWFAST_8x8_R50.yaml"))
     self.cfg.NUM_GPUS = 1
-    self.cfg.TEST.CHECKPOINT_FILE_PATH = "SlowFast/SLOWFAST_8x8_R50.pkl"
+    self.cfg.TEST.CHECKPOINT_FILE_PATH = os.path.join(os.path.dirname(__file__), "SlowFast/SLOWFAST_8x8_R50.pkl")
     self.cfg.TEST.CHECKPOINT_TYPE =  "caffe2" ### `caffe2` or `pytorch` (default)
     self.cfg.TEST.NUM_SPATIAL_CROPS = 1
     self.cfg.TRAIN.ENABLE = False
@@ -119,14 +118,15 @@ class SlowFast(nn.Module):
     return [ path[None].to(self._device.device) for path in new_window  ]
 
 # https://github.com/zhaoyue-zephyrus/AVION  
+# https://github.com/zhaoyue-zephyrus/AVION/blob/main/scripts/main_lavila_finetune_cls.py
 class Avion(nn.Module):
   def __init__(self):
     super().__init__()
 
-    model_state = "AVION/avion_finetune_cls_lavila_vitl_best.pt"
+    model_state = os.path.join(os.path.dirname(__file__), "AVION/avion_finetune_cls_lavila_vitl_best.pt")    
     
     self._device = nn.Parameter(torch.empty(0))
-    ckpt = torch.load(model_state)
+    ckpt = torch.load(model_state, weights_only = False)
     old_args = ckpt['args']
     self.max_frame_number = old_args.clip_length
     state_dict = OrderedDict()
@@ -168,7 +168,7 @@ class Avion(nn.Module):
 
   @torch.no_grad()
   def forward(self, x):
-    features = self.model(x)
+    features = self.model.visual(x)
 
     return features.cpu().detach().squeeze().numpy()
   
@@ -179,42 +179,3 @@ class Avion(nn.Module):
     new_window = torch.permute(new_window, (0, 2, 1, 3, 4)) #Batch x Channel x Time x H x W: Batch = 1, Channel = 3, Time = number of frames per window
 
     return new_window.to(self._device.device)
-
-class Clip(nn.Module):
-  def __init__(self, download_root = None):
-    super().__init__()
-    self.model, self.transform = clip.load("ViT-B/16", jit=False, download_root=download_root)
-    self._device = nn.Parameter(torch.empty(0))
-
-  @torch.no_grad()    
-  def forward(self, x):
-    features = self.model.encode_image(x)
-
-    return features.cpu().detach().squeeze().numpy()
-
-  def prepare_window(self, window):
-    new_window = torch.from_numpy(np.array([ self.transform(Image.fromarray(frame)) for frame in window  ]))
-  
-    return new_window.to(self._device.device)
-
-def yolo_eval(a = None):
-  return None  
-
-class ObjDetector(nn.Module):
-  def __init__(self, path):
-    super().__init__()
-
-    self._device = nn.Parameter(torch.empty(0))
-    self.yolo = YOLO(path)
-    self.yolo.eval = yolo_eval #to work with: torch.multiprocessing.set_start_method('spawn')
-
-  @torch.no_grad()
-  def forward(self, x):
-    boxes = self.yolo(x, verbose=False)
-    classes = boxes[0].names
-    boxes = boxes[0].boxes    
-
-    return boxes.conf.cpu().numpy(), boxes.xyxyn.cpu().numpy(), [ classes[ int(box[-1]) ] for box in boxes.data.cpu().numpy().astype(int) ]
-
-  def prepare_window(self, window):  
-    return window

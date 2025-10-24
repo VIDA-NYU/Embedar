@@ -7,8 +7,8 @@
 2. Clone the repo and install the requirements
 
   ```
-    git clone --recursive https://github.com/VIDA-NYU/ARModelDebugger.git
-    cd ARModelDebugger/feature_extraction    
+    git clone --recursive https://github.com/VIDA-NYU/Embedar.git
+    cd Embedar/feature_extraction    
     pip install -r requirements.txt
   ```
 
@@ -21,11 +21,26 @@
 > [!NOTE] 
 > The package setup.py uses torch but doesn't install it.  
 
+4. Manually installing [Detic](https://github.com/facebookresearch/Detic)
+
+  ```
+  ##clone the repo  
+  cd Embedar/feature_extraction
+  git clone https://github.com/facebookresearch/Detic.git --recurse-submodules
+
+  ##create needed files and apply some patches
+  cp patches/detic-setup.py Detic/setup.py
+
+  ##install
+  cd Detic && pip install -r requirements.txt && pip install -e .
+  cd -
+  ```
+
 4. Manually installing [SlowFast](https://github.com/facebookresearch/SlowFast)
 
   ```
     ##clone the repo
-    cd ARModelDebugger/feature_extraction
+    cd Embedar/feature_extraction
     git clone https://github.com/facebookresearch/SlowFast.git
 
     ##apply some patches
@@ -47,7 +62,7 @@
   sudo apt install -y ffmpeg libavcodec-dev libavfilter-dev libavformat-dev libavutil-dev
 
   ##clone the repo
-  cd ARModelDebugger/feature_extraction
+  cd Embedar/feature_extraction
   git clone https://github.com/zhaoyue-zephyrus/AVION.git
 
   ##create needed files and apply some patches
@@ -85,26 +100,44 @@
 
 1. Place all MP4 files inside the same folder
 
-2. The *main.py* has the following parameters:
+2. If there is step annotation, following [EPIC-KITCHEN](https://github.com/epic-kitchens/epic-kitchens-100-annotations), use a CSV file with the columns *video_id*, *start_frame*, *stop_frame*, *narration*, *verb_class*, *all_nouns*, and *video_fps*.
+2.1 *video_id* is the MP4 name without extension;
+2.2 *verb_class* is the label index;
+2.3 *narration* is the label description.
+2.4 *all_nouns* is a list of objects in the action.
+
+
+3. The *main.py* has the following parameters:
 ```python
   -s  Videos folder (required)
   -o  Output feature path (required)
-  -d  Yolo weights for object detection
+  -d  Yolo weights for object detection. If no path, the code uses Detic to detect objects listed in the dataset *all_nouns* field.
+  -ws Window size in seconds (default 2)
+  -hs Hop size in % (default 0.5)
+  -l  CSV file with step annotations
+  -c  Total number of steps annotated (only required if -l is defined)
 ```
 
-3. Running examples:
+4. Running examples:
   ```
     python main.py -s /path/to/folder/with/mp4/files -o /path/to/folder/with/output/features
+  ```  
+
+  ```
+    python main.py -s /path/to/folder/with/mp4/files -o /path/to/folder/with/output/features -ws 4 -hs 0.1
   ```  
 
   ```
     python main.py -s /path/to/folder/with/mp4/files -o /path/to/folder/with/output/features -d /path/to/yolo/model
   ```  
 
+  ```
+    python main.py -s /path/to/folder/with/mp4/files -o /path/to/folder/with/output/features -l /path/to/CSV/annotation/file -c 8
+  ```    
+
 ## **Code structure**
   
 1. Main code: `main.py` (function *extract_features*)
 2. Dataloader: `dataset.py` (method *__getitem\__*)
 3. Models: `models.py`
-
-    
+4. Clip embeddings and Object detectors: `basic_models.py`
